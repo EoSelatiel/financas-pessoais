@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.*
+*.local
+Imagens base/
+*.backup.json
+backup*.json
+financas-backup*.json
+*.csv
+.DS_Store
+Thumbs.db
