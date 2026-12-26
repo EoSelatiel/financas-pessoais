@@ -1,6 +1,6 @@
 import { computeCardStatementSummary, type CardStatementSummary } from './cards';
-import { getDebtRemainingCents } from './debts';
-import { getNextMonth, getYearMonth } from './money';
+import { getDebtExpectedInMonthCents } from './debts';
+import { getNextMonth } from './money';
 import { expandRecurringForMonth } from './recurring';
 import type {
   Account,
@@ -91,7 +91,7 @@ export function computeNextMonthOverview(inputs: DashboardInputs): NextMonthOver
     );
 
     if (summary.mode === 'manual_total') {
-      addCategory('Fatura de Cartão', summary.effectiveTotalCents);
+      addCategory('Fatura não detalhada', summary.effectiveTotalCents);
     } else {
       for (const tx of summary.items) {
         if (tx.type === 'expense') addCategory(tx.category, tx.amountCents);
@@ -137,13 +137,10 @@ export function computeNextMonthOverview(inputs: DashboardInputs): NextMonthOver
   for (const tx of otherAccountTxs) addCategory(tx.category, tx.amountCents);
 
   // Valores a receber no próximo mês (informativo, não entra no caixa até receber)
-  const receivablesNextMonthCents = inputs.debts
-    .filter(
-      (d) =>
-        (d.status === 'open' || d.status === 'partial') &&
-        getYearMonth(d.expectedDate) === month,
-    )
-    .reduce((sum, d) => sum + getDebtRemainingCents(d), 0);
+  const receivablesNextMonthCents = inputs.debts.reduce(
+    (sum, d) => sum + getDebtExpectedInMonthCents(d, month),
+    0,
+  );
 
   const totalSpendingCents =
     totalCardInvoicesCents + fixedBillsAccountCents + otherAccountExpensesCents;

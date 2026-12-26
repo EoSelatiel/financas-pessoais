@@ -1,15 +1,22 @@
-import { formatDateBR, RATE_SCALE } from './money';
+import { getEffectiveAssetValueCents, isAssetObserving } from './assetUnification';
+import { DEFAULT_CHARTS_LAYOUT } from './chartWidgets';
+import { getDebtLentMethod } from './debts';
+import { createDefaultEmergencyFund } from './emergencyFund';
+import { formatBRL, formatDateBR, RATE_SCALE } from './money';
+import { createDefaultStockAssistantConfig } from './stocks';
+import { DEFAULT_THEME, validateThemeInput } from './theme';
 import type {
   BackupFile,
   BackupPayloadData,
   CurrencyPurchase,
   Debt,
+  DividendRecord,
   InvestmentAsset,
   Transaction,
 } from './types';
 
 export const BACKUP_APP_ID = 'financas-pessoais';
-export const BACKUP_SCHEMA_VERSION = 1;
+export const BACKUP_SCHEMA_VERSION = 2;
 
 export interface BackupSummary {
   accounts: number;
@@ -24,7 +31,10 @@ export interface BackupSummary {
   currencyPurchases: number;
   travelGoals: number;
   hasStrategy: boolean;
+  hasBrapiToken: boolean;
   exportedAt: string;
+  sourceSchemaVersion: number;
+  appVersion?: string;
 }
 
 export interface BackupValidationResult {
@@ -97,23 +107,101 @@ export function validateBackupPayload(raw: unknown): BackupValidationResult {
   }
 
   const typed = raw as unknown as BackupFile;
-  const summary: BackupSummary = {
-    accounts: typed.data.accounts.length,
-    cards: typed.data.cards.length,
-    cardStatements: typed.data.cardStatements.length,
-    transactions: typed.data.transactions.length,
-    recurringRules: typed.data.recurringRules.length,
-    debts: typed.data.debts.length,
-    investmentAssets: typed.data.investmentAssets.length,
-    dividends: typed.data.dividends.length,
-    currencies: typed.data.currencies.length,
-    currencyPurchases: typed.data.currencyPurchases.length,
-    travelGoals: typed.data.travelGoals.length,
-    hasStrategy: typed.data.investmentStrategy.buckets.every((b) => b.targetPercent !== null),
-    exportedAt: typed.exportedAt || new Date().toISOString(),
+  // Migração automática de backups antigos (v1 -> v2) sem perder nenhum dado financeiro
+  const sourceVersion = typed.schemaVersion;
+  const migratedTheme = typed.data.settings.theme
+    ? validateThemeInput(typed.data.settings.theme).ok
+      ? typed.data.settings.theme
+      : { ...DEFAULT_THEME }
+    : { ...DEFAULT_THEME };
+
+  const migratedLayout =
+    Array.isArray(typed.data.settings.chartsLayout) && typed.data.settings.chartsLayout.length > 0
+      ? typed.data.settings.chartsLayout
+      : DEFAULT_CHARTS_LAYOUT.map((w) => ({ ...w }));
+
+  const migratedEmergencyFund =
+    typed.data.settings.emergencyFund && typeof typed.data.settings.emergencyFund === 'object'
+      ? {
+          ...createDefaultEmergencyFund(),
+          ...typed.data.settings.emergencyFund,
+        }
+      : createDefaultEmergencyFund();
+
+  const migratedProfileResult = typed.data.settings.investorProfileResult ?? null;
+  const migratedProfileAnswers =
+    typed.data.settings.investorProfileAnswers &&
+    typeof typed.data.settings.investorProfileAnswers === 'object'
+      ? { ...typed.data.settings.investorProfileAnswers }
+      : migratedProfileResult?.answers && typeof migratedProfileResult.answers === 'object'
+        ? { ...migratedProfileResult.answers }
+        : {};
+
+  const migratedFile: BackupFile = {
+    ...typed,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    data: {
+      ...typed.data,
+      settings: {
+        ...typed.data.settings,
+        schemaVersion: BACKUP_SCHEMA_VERSION,
+        theme: migratedTheme,
+        chartsLayout: migratedLayout,
+        emergencyFund: migratedEmergencyFund,
+        simulatorConfig: typed.data.settings.simulatorConfig ?? null,
+        stockAssistant: typed.data.settings.stockAssistant ?? createDefaultStockAssistantConfig(),
+        brapiToken: typed.data.settings.brapiToken ?? undefined,
+        helpTooltips:
+          typed.data.settings.helpTooltips && typeof typed.data.settings.helpTooltips === 'object'
+            ? {
+                enabled: typed.data.settings.helpTooltips.enabled !== false,
+                lockDelayMs: Math.max(
+                  300,
+                  Math.min(
+                    5000,
+                    Math.round(Number(typed.data.settings.helpTooltips.lockDelayMs) || 1500),
+                  ),
+                ),
+              }
+            : { enabled: true, lockDelayMs: 1500 },
+        investorProfileResult: migratedProfileResult,
+        investorProfileAnswers: migratedProfileAnswers,
+      },
+      recurringRules: typed.data.recurringRules.map((r) => ({
+        ...r,
+        exceptions: r.exceptions ?? {},
+      })),
+      debts: typed.data.debts.map((d) => ({
+        ...d,
+        lentMethod: d.lentMethod || d.paymentMethod,
+      })),
+    },
   };
 
-  return { ok: true, file: typed, summary };
+  const summary: BackupSummary = {
+    accounts: migratedFile.data.accounts.length,
+    cards: migratedFile.data.cards.length,
+    cardStatements: migratedFile.data.cardStatements.length,
+    transactions: migratedFile.data.transactions.length,
+    recurringRules: migratedFile.data.recurringRules.length,
+    debts: migratedFile.data.debts.length,
+    investmentAssets: migratedFile.data.investmentAssets.length,
+    dividends: migratedFile.data.dividends.length,
+    currencies: migratedFile.data.currencies.length,
+    currencyPurchases: migratedFile.data.currencyPurchases.length,
+    travelGoals: migratedFile.data.travelGoals.length,
+    hasStrategy: migratedFile.data.investmentStrategy.buckets.every((b) => b.targetPercent !== null),
+    hasBrapiToken: Boolean(migratedFile.data.settings.brapiToken?.trim()),
+    exportedAt: migratedFile.exportedAt || new Date().toISOString(),
+    sourceSchemaVersion: sourceVersion,
+    appVersion: typeof raw.appVersion === 'string' ? raw.appVersion : undefined,
+  };
+
+  return {
+    ok: true,
+    file: migratedFile,
+    summary,
+  };
 }
 
 export function isBackupReminderDue(
@@ -133,7 +221,7 @@ export function isBackupReminderDue(
 
 function escapeCsvCell(value: string | number | boolean | null | undefined): string {
   const str = String(value ?? '');
-  if (str.includes(';') || str.includes('"') || str.includes('\n')) {
+  if (str.includes(';') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
@@ -190,7 +278,8 @@ export function exportDebtsToCsv(debts: Debt[]): string {
     'Devedor',
     'Data',
     'Previsão',
-    'Forma',
+    'Como Emprestei',
+    'Como Recebi',
     'Status',
     'Valor Original (R$)',
     'Total Recebido (R$)',
@@ -205,11 +294,16 @@ export function exportDebtsToCsv(debts: Debt[]): string {
   };
   const rows = debts.map((d) => {
     const paid = d.payments.reduce((acc, p) => acc + p.amountCents, 0);
+    const receivedSummary =
+      d.payments.length > 0
+        ? d.payments.map((p) => `${p.method} (${formatBRL(p.amountCents)})`).join(' | ')
+        : 'Ainda não recebido';
     return [
       d.debtorName,
       formatDateBR(d.date),
       formatDateBR(d.expectedDate),
-      d.paymentMethod,
+      getDebtLentMethod(d),
+      receivedSummary,
       statusMap[d.status],
       centsToCsvNumber(d.originalAmountCents),
       centsToCsvNumber(paid),
@@ -224,14 +318,41 @@ export function exportInvestmentsToCsv(
   assets: InvestmentAsset[],
   bucketNames: Map<string, string>,
 ): string {
-  const headers = ['Faixa', 'Ativo', 'Tipo', 'Valor Atual (R$)', 'Atualizado em', 'Observações'];
+  const headers = [
+    'Faixa',
+    'Ativo',
+    'Tipo',
+    'Ticker',
+    'Status',
+    'Quantidade',
+    'Preço Unitário (R$)',
+    'Valor Atual (R$)',
+    'Atualizado em',
+    'Observações',
+  ];
   const rows = assets.map((a) => [
     bucketNames.get(a.bucketKey) ?? a.bucketKey,
     a.name,
     a.assetType,
-    centsToCsvNumber(a.valueCents),
+    a.ticker ?? '',
+    isAssetObserving(a) ? 'Observando' : 'Carteira',
+    a.quantity !== undefined ? a.quantity : '',
+    a.unitPriceCents !== undefined ? centsToCsvNumber(a.unitPriceCents) : '',
+    centsToCsvNumber(getEffectiveAssetValueCents(a)),
     formatDateBR(a.updatedAt),
     a.notes ?? '',
+  ]);
+  return buildCsv(headers, rows);
+}
+
+export function exportDividendsToCsv(dividends: DividendRecord[]): string {
+  const headers = ['Data', 'Mês', 'Ativo', 'Valor (R$)', 'Observações'];
+  const rows = dividends.map((d) => [
+    formatDateBR(d.date),
+    d.month,
+    d.assetName,
+    centsToCsvNumber(d.amountCents),
+    d.notes ?? '',
   ]);
   return buildCsv(headers, rows);
 }

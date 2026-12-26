@@ -4,12 +4,22 @@ import {
   validateBackupPayload,
   type BackupValidationResult,
 } from '../domain/backup';
+import {
+  decryptBackupFile,
+  encryptBackupFile,
+  validateEncryptedBackupEnvelope,
+  type EncryptedBackupFile,
+} from '../domain/backupCrypto';
 import { createEmptyStrategy } from '../domain/investments';
-import { generateId } from '../domain/money';
-import type { BackupFile, BackupPayloadData, BackupSnapshot } from '../domain/types';
+import { APP_VERSION } from '../domain/version';
+import type { BackupFile, BackupPayloadData } from '../domain/types';
+import { runAssetUnificationMigration } from './actions';
 import { db, DEFAULT_SETTINGS, ensureInitialData, INITIAL_EUR_CURRENCY, type FinancasDB } from './database';
 
-export async function buildBackupFile(targetDb: FinancasDB = db): Promise<BackupFile> {
+export async function buildBackupFile(
+  targetDb: FinancasDB = db,
+  options?: { includeSecrets?: boolean },
+): Promise<BackupFile> {
   await ensureInitialData(targetDb);
 
   const [
@@ -42,8 +52,14 @@ export async function buildBackupFile(targetDb: FinancasDB = db): Promise<Backup
     targetDb.travelGoals.toArray(),
   ]);
 
+  const rawSettings = settings ?? { ...DEFAULT_SETTINGS };
+  // Token da brapi.dev NUNCA entra em backups JSON sem senha
+  const safeSettings = options?.includeSecrets
+    ? { ...rawSettings }
+    : { ...rawSettings, brapiToken: undefined };
+
   const data: BackupPayloadData = {
-    settings: settings ?? { ...DEFAULT_SETTINGS },
+    settings: safeSettings,
     accounts,
     cards,
     cardStatements,
@@ -61,17 +77,92 @@ export async function buildBackupFile(targetDb: FinancasDB = db): Promise<Backup
   return {
     app: BACKUP_APP_ID,
     schemaVersion: BACKUP_SCHEMA_VERSION,
+    appVersion: APP_VERSION,
     exportedAt: new Date().toISOString(),
     data,
   };
 }
 
-export async function exportAllDataAsBackup(targetDb: FinancasDB = db): Promise<BackupFile> {
-  const backup = await buildBackupFile(targetDb);
+export async function exportAllDataAsBackup(
+  targetDb: FinancasDB = db,
+  options?: { includeBrapiToken?: boolean },
+): Promise<BackupFile> {
+  const includeSecrets = Boolean(options?.includeBrapiToken);
+  const backup = await buildBackupFile(targetDb, { includeSecrets });
+  const now = backup.exportedAt;
+  backup.data.settings = {
+    ...backup.data.settings,
+    lastBackupAt: now,
+    ...(includeSecrets ? {} : { brapiToken: undefined }),
+  };
+  await targetDb.settings.update('app', { lastBackupAt: now });
+  return backup;
+}
+
+export async function exportAllDataAsEncryptedBackup(
+  password: string,
+  targetDb: FinancasDB = db,
+): Promise<EncryptedBackupFile> {
+  const backup = await buildBackupFile(targetDb, { includeSecrets: true });
   const now = backup.exportedAt;
   backup.data.settings = { ...backup.data.settings, lastBackupAt: now };
   await targetDb.settings.update('app', { lastBackupAt: now });
-  return backup;
+  return encryptBackupFile(backup, password);
+}
+
+export type BackupInspectResult =
+  | { kind: 'plain'; validation: BackupValidationResult }
+  | {
+      kind: 'encrypted';
+      envelope: EncryptedBackupFile;
+      exportedAt: string;
+      appVersion?: string;
+    }
+  | { kind: 'invalid'; error: string };
+
+export function inspectBackupJsonText(jsonText: string): BackupInspectResult {
+  try {
+    const parsed: unknown = JSON.parse(jsonText);
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      !Array.isArray(parsed) &&
+      (parsed as Record<string, unknown>).app === BACKUP_APP_ID &&
+      (parsed as Record<string, unknown>).encrypted === true
+    ) {
+      const checked = validateEncryptedBackupEnvelope(parsed);
+      if (!checked.ok) {
+        return { kind: 'invalid', error: checked.error };
+      }
+      return {
+        kind: 'encrypted',
+        envelope: checked.envelope,
+        exportedAt: checked.envelope.exportedAt,
+        appVersion: checked.envelope.appVersion,
+      };
+    }
+    return {
+      kind: 'plain',
+      validation: validateBackupPayload(parsed),
+    };
+  } catch {
+    return { kind: 'invalid', error: 'O arquivo não é um JSON válido.' };
+  }
+}
+
+export async function decryptAndValidateBackup(
+  envelope: EncryptedBackupFile,
+  password: string,
+): Promise<BackupValidationResult> {
+  try {
+    const decrypted = await decryptBackupFile(envelope, password);
+    return validateBackupPayload(decrypted);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Senha incorreta ou arquivo de backup corrompido.',
+    };
+  }
 }
 
 export function parseAndValidateBackupJson(jsonText: string): BackupValidationResult {
@@ -102,6 +193,11 @@ async function replaceAllTables(targetDb: FinancasDB, data: BackupPayloadData): 
       targetDb.travelGoals,
     ],
     async () => {
+      const existingSettings = await targetDb.settings.get('app');
+      const incomingToken = data.settings.brapiToken?.trim();
+      const preservedToken = existingSettings?.brapiToken?.trim();
+      const resolvedBrapiToken = incomingToken || preservedToken || undefined;
+
       await Promise.all([
         targetDb.settings.clear(),
         targetDb.accounts.clear(),
@@ -118,7 +214,12 @@ async function replaceAllTables(targetDb: FinancasDB, data: BackupPayloadData): 
         targetDb.travelGoals.clear(),
       ]);
 
-      await targetDb.settings.put({ ...data.settings, id: 'app' });
+      await targetDb.settings.put({
+        ...data.settings,
+        id: 'app',
+        onboardingCompleted: true,
+        brapiToken: resolvedBrapiToken,
+      });
       if (data.accounts.length) await targetDb.accounts.bulkPut(data.accounts);
       if (data.cards.length) await targetDb.cards.bulkPut(data.cards);
       if (data.cardStatements.length) await targetDb.cardStatements.bulkPut(data.cardStatements);
@@ -138,49 +239,19 @@ async function replaceAllTables(targetDb: FinancasDB, data: BackupPayloadData): 
 }
 
 /**
- * Importa um backup JSON criando obrigatoriamente uma cópia de segurança antes de substituir os dados.
+ * Importa um backup JSON validado substituindo os dados diretamente,
+ * sem criar nem baixar cópia de segurança duplicada.
  */
-export async function importBackupWithSafety(
+export async function importBackup(
   backupFile: BackupFile,
   targetDb: FinancasDB = db,
-): Promise<{ safetySnapshot: BackupSnapshot; safetyJson: string }> {
+): Promise<void> {
   const validation = validateBackupPayload(backupFile);
   if (!validation.ok || !validation.file) {
     throw new Error(validation.error ?? 'Backup inválido.');
   }
-
-  const currentBackup = await buildBackupFile(targetDb);
-  const safetyJson = JSON.stringify(currentBackup, null, 2);
-  const safetySnapshot: BackupSnapshot = {
-    id: generateId('snap'),
-    createdAt: new Date().toISOString(),
-    reason: 'pre_import',
-    payloadJson: safetyJson,
-  };
-
-  await targetDb.backupSnapshots.put(safetySnapshot);
-
-  // Mantém apenas as últimas 5 cópias internas para não inflar o armazenamento local
-  const allSnaps = await targetDb.backupSnapshots.orderBy('createdAt').reverse().toArray();
-  if (allSnaps.length > 5) {
-    await targetDb.backupSnapshots.bulkDelete(allSnaps.slice(5).map((s) => s.id));
-  }
-
   await replaceAllTables(targetDb, validation.file.data);
-  return { safetySnapshot, safetyJson };
-}
-
-export async function restoreSafetySnapshot(
-  snapshotId: string,
-  targetDb: FinancasDB = db,
-): Promise<void> {
-  const snap = await targetDb.backupSnapshots.get(snapshotId);
-  if (!snap) throw new Error('Cópia de segurança não encontrada.');
-  const validation = parseAndValidateBackupJson(snap.payloadJson);
-  if (!validation.ok || !validation.file) {
-    throw new Error('Cópia de segurança corrompida.');
-  }
-  await replaceAllTables(targetDb, validation.file.data);
+  await runAssetUnificationMigration(targetDb);
 }
 
 export function triggerFileDownload(content: string, filename: string, mimeType: string): void {

@@ -19,7 +19,10 @@
   --accent-blue: #cfe3f6;
 
   --gradient-signature: linear-gradient(135deg, #f3f0b5 0%, #d5ebc8 52%, #d9cef5 100%);
+  --gradient-progress: linear-gradient(90deg, #f3f0b5 0%, #d5ebc8 52%, #d9cef5 100%);
   --gradient-soft: linear-gradient(135deg, rgba(243, 240, 181, 0.14) 0%, rgba(213, 235, 200, 0.12) 52%, rgba(217, 206, 245, 0.14) 100%);
+  --ambient-glow-1: rgba(243, 240, 181, 0.08);
+  --ambient-glow-2: rgba(217, 206, 245, 0.08);
 
   --positive: #86efac;
   --warning: #fde68a;
@@ -30,6 +33,11 @@
   --radius-lg: 24px;
   --radius-xl: 28px;
   --radius-pill: 999px;
+
+  --space-page: 18px;
+  --space-card: 18px;
+  --space-grid: 12px;
+  --space-item: 8px;
 
   --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.28);
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, sans-serif;

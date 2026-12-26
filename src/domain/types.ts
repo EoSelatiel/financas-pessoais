@@ -14,6 +14,242 @@ export interface InvestorProfileResult {
   label: string;
   summary: string;
   answeredAt: string;
+  answers?: Record<string, number>;
+}
+
+export type ThemeFontId = 'system' | 'inter' | 'plus-jakarta' | 'dm-sans' | 'ibm-plex-mono';
+export type HomeCardId = 'hero' | 'metrics' | 'shortcuts' | 'categories';
+
+export interface HomeCardConfig {
+  id: HomeCardId;
+  visible: boolean;
+}
+
+export interface ThemeGradient {
+  angle: number; // 0 a 360
+  stops: string[]; // 2 ou 3 cores HEX (#RRGGBB)
+}
+
+export interface ThemeAmbientGlow {
+  enabled: boolean;
+  topLeftColor: string;
+  topRightColor: string;
+  opacity: number; // 0 a 0.3
+}
+
+export interface ThemeColors {
+  bg: string;
+  bgElevated: string;
+  surface: string;
+  surface2: string;
+  surfaceHover: string;
+  border: string;
+  text: string;
+  textSecondary: string;
+  textMuted: string;
+  textOnGradient: string;
+  positive: string;
+  warning: string;
+  danger: string;
+  accentYellow: string;
+  accentGreen: string;
+  accentLilac: string;
+  accentPink: string;
+  accentBlue: string;
+}
+
+export interface ThemeChartColors {
+  categories: string[]; // 5 cores HEX
+  buckets: {
+    conservative: string;
+    moderate: string;
+    risk: string;
+  };
+  dividends: string;
+}
+
+export interface ThemeRadius {
+  sm: number;
+  md: number;
+  lg: number;
+  xl: number;
+}
+
+export interface ThemeSpacing {
+  pageGap: number;
+  cardPadding: number;
+  gridGap: number;
+  itemGap: number;
+}
+
+export interface AppTheme {
+  type: 'financas-pessoais-theme';
+  schemaVersion: 1;
+  name: string;
+  description?: string;
+  author?: string;
+  colors: ThemeColors;
+  chartColors: ThemeChartColors;
+  gradients: {
+    signature: ThemeGradient;
+    progress: ThemeGradient;
+    ambientGlow: ThemeAmbientGlow;
+  };
+  radius: ThemeRadius;
+  spacing: ThemeSpacing;
+  font: ThemeFontId;
+  homeCards: HomeCardConfig[];
+}
+
+export type ChartMetric = 'expenses' | 'incomes' | 'cashflow' | 'installments' | 'investments';
+export type ChartGroupBy = 'category' | 'month' | 'card' | 'account' | 'bucket' | 'expenseType';
+export type ChartPeriod =
+  | 'global'
+  | 'this_month'
+  | 'next_month'
+  | 'last_3m'
+  | 'last_6m'
+  | 'next_6m'
+  | 'all_future'
+  | 'current';
+export type ChartVisualType = 'bar' | 'line' | 'donut' | 'area' | 'kpi';
+export type ChartCardSize = 'half' | 'full';
+
+export interface ChartWidgetConfig {
+  id: string;
+  title?: string;
+  metric: ChartMetric;
+  groupBy: ChartGroupBy;
+  period: ChartPeriod;
+  chartType: ChartVisualType;
+  size: ChartCardSize;
+}
+
+export type EmergencyFundYieldMode = 'cdi' | 'annual';
+export type EmergencyEssentialSource = 'fixed_and_extras' | 'categories' | 'manual';
+export type SalaryTag = 'regular' | 'thirteenth' | 'vacation';
+
+export type SimulatorStrategyMode = 'automatic' | 'manual' | 'hybrid';
+export type HybridLimitType = 'percent' | 'amount';
+
+export interface SimulatorConfig {
+  mode: SimulatorStrategyMode;
+  monthlyContributionCents: number;
+  manualTargetsCents: Record<BucketKey, number>;
+  manualPriorityOrder: BucketKey[];
+  hybridFocusBucket: BucketKey;
+  hybridMonths: number;
+  hybridLimitType: HybridLimitType;
+  hybridLimitPercent: number;
+  hybridLimitCents: number;
+}
+
+export type AssetFieldOrigin = 'auto' | 'manual';
+
+export type AssetOriginFieldKey =
+  | 'name'
+  | 'price'
+  | 'annualDividends'
+  | 'ttm'
+  | 'paymentsPerYear'
+  | 'lpa'
+  | 'vpa'
+  | 'pvp'
+  | 'roe'
+  | 'debt';
+
+export interface StockAnnualDividend {
+  year: number;
+  totalPerShareCents: number; // dividendos + JCP por ação no ano (ajustado por desdobramentos)
+}
+
+export interface InvestmentAssetStockData {
+  priceUpdatedAt: string | null;
+  priceSource: 'brapi' | 'manual';
+  annualDividends: StockAnnualDividend[];
+  ttmDividendPerShareCents: number;
+  paymentsPerYear: number;
+  minYieldPercent?: number;
+  manualCeilingCents?: number;
+  targetLevelOverride?: number;
+  lpaCents?: number;
+  vpaCents?: number;
+  pvp?: number;
+  roePercent?: number;
+  debtIndicator?: string;
+  fieldOrigins?: Partial<Record<AssetOriginFieldKey, AssetFieldOrigin>>;
+}
+
+export interface StockAssistantItem {
+  id: string;
+  ticker: string;
+  name?: string;
+  bucketKey?: BucketKey;
+  assetType?: string;
+  quantity: number;
+  currentPriceCents: number;
+  priceUpdatedAt: string | null;
+  priceSource: 'brapi' | 'manual';
+  annualDividends: StockAnnualDividend[];
+  ttmDividendPerShareCents: number;
+  paymentsPerYear: number;
+  minYieldPercent?: number;
+  manualCeilingCents?: number;
+  targetLevelOverride?: number;
+  lpaCents?: number;
+  vpaCents?: number;
+  pvp?: number;
+  roePercent?: number;
+  debtIndicator?: string;
+  fieldOrigins?: Partial<Record<AssetOriginFieldKey, AssetFieldOrigin>>;
+  notes?: string;
+  updatedAt: string;
+}
+
+export interface StockRankingWeights {
+  margin: number;
+  yield: number;
+  levelCost: number;
+  concentration: number;
+}
+
+export interface StockAssistantConfig {
+  defaultMinYieldPercent: number;
+  weights: StockRankingWeights;
+  items: StockAssistantItem[];
+}
+
+export interface EmergencyExtraExpenseItem {
+  id: string;
+  name: string;
+  amountCents: number;
+}
+
+export interface EmergencyFundConfig {
+  currentAmountCents: number;
+  targetAmountCents: number;
+  currencyCode: string; // 'BRL' ou código cadastrado em currencies (ex.: 'EUR')
+  yieldMode: EmergencyFundYieldMode;
+  yieldRatePercent: number; // ex.: 100 (para 100% do CDI) ou 10.5 (para 10,5% a.a.)
+  cdiReferenceAnnualPercent: number; // taxa de referência do CDI ao ano para estimativa
+  storageLocation: string;
+  targetDate?: string; // YYYY-MM-DD opcional
+  targetMonths?: number; // padrão: 3 meses
+  essentialExpenseSource?: EmergencyEssentialSource; // padrão: 'fixed_and_extras'
+  essentialCategories?: string[]; // categorias consideradas essenciais no modo 'categories'
+  manualMonthlyEssentialCents?: number; // valor mensal digitado no modo 'manual' (em BRL)
+  salaryAdjustmentCents?: number; // ajuste em R$ (+ ou -) sobre a média dos salários
+  excludedSalaryTxIds?: string[]; // lançamentos de salário desmarcados da média
+  excludedFixedRuleIds?: string[]; // despesas fixas ativas desmarcadas dos essenciais
+  extraEssentialItems?: EmergencyExtraExpenseItem[]; // outros gastos essenciais somados às fixas
+  suggestedSurplusPercent?: number; // % da sobra mensal sugerido para aporte (padrão 50)
+  monthlyContributionCents?: number; // quanto o usuário planeja guardar por mês (em BRL)
+  updatedAt: string;
+}
+
+export interface HelpTooltipSettings {
+  enabled: boolean;
+  lockDelayMs: number; // padrão 1500 ms (0,5 s a 5,0 s)
 }
 
 export interface AppSettings {
@@ -24,6 +260,15 @@ export interface AppSettings {
   includeTravelInStrategy: boolean;
   travelStrategyBucket: BucketKey;
   investorProfileResult?: InvestorProfileResult | null;
+  investorProfileAnswers?: Record<string, number>;
+  theme?: AppTheme | null;
+  chartsLayout?: ChartWidgetConfig[] | null;
+  emergencyFund?: EmergencyFundConfig | null;
+  simulatorConfig?: SimulatorConfig | null;
+  stockAssistant?: StockAssistantConfig | null;
+  brapiToken?: string | null; // salvo só localmente; removido de backups sem senha
+  helpTooltips?: HelpTooltipSettings;
+  onboardingCompleted?: boolean;
 }
 
 export interface Account {
@@ -79,6 +324,7 @@ export interface Transaction {
   installmentTotal?: number;
   recurringRuleId?: string;
   debtId?: string;
+  salaryTag?: SalaryTag;
   notes?: string;
   createdAt: string;
 }
@@ -96,6 +342,7 @@ export interface RecurringRule {
   category: string;
   amountCents: number;
   dayOfMonth: number;
+  paymentMethod?: string;
   sourceType: TransactionSourceType;
   sourceId: string;
   startMonth: string; // YYYY-MM
@@ -114,12 +361,32 @@ export interface DebtPayment {
   transactionId?: string;
 }
 
+export type DebtInterestMode = 'none' | 'final_amount' | 'percent';
+export type DebtInterestScope = 'total' | 'monthly';
+export type DebtInterestRegime = 'simple' | 'compound';
+
+export interface DebtInstallmentItem {
+  number: number;
+  dueDate: string; // YYYY-MM-DD
+  amountCents: number;
+}
+
 export interface Debt {
   id: string;
   debtorName: string;
-  originalAmountCents: number;
+  originalAmountCents: number; // Total a receber
+  principalAmountCents?: number; // Valor emprestado (retrocompatível: se ausente, = originalAmountCents)
+  interestMode?: DebtInterestMode;
+  interestPercent?: number;
+  interestScope?: DebtInterestScope;
+  interestRegime?: DebtInterestRegime;
+  interestMonths?: number;
+  installmentCount?: number;
+  installmentSchedule?: DebtInstallmentItem[];
   date: string;
   paymentMethod: string;
+  lentMethod?: string; // Como emprestei (retrocompatível: se ausente, usa paymentMethod)
+  expectedReceiveMethod?: string; // Como pretende receber (opcional)
   expectedDate: string;
   status: DebtStatus;
   notes?: string;
@@ -146,6 +413,10 @@ export interface InvestmentAsset {
   name: string;
   assetType: string;
   valueCents: number;
+  ticker?: string;
+  quantity?: number; // 0 = Observando, > 0 = Carteira
+  unitPriceCents?: number; // preço unitário em centavos
+  stockData?: InvestmentAssetStockData;
   notes?: string;
   updatedAt: string;
 }
@@ -218,6 +489,7 @@ export interface BackupPayloadData {
 export interface BackupFile {
   app: 'financas-pessoais';
   schemaVersion: number;
+  appVersion?: string;
   exportedAt: string;
   data: BackupPayloadData;
 }
@@ -255,6 +527,13 @@ export const DEFAULT_ASSET_TYPES = [
   'ETF',
   'Renda Fixa Global',
   'Cripto / Bitcoin',
+  'Outro',
+] as const;
+
+export const DEBT_TRANSFER_METHODS = [
+  'Dinheiro',
+  'Pix',
+  'Transferência',
   'Outro',
 ] as const;
 

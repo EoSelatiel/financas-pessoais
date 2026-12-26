@@ -47,6 +47,7 @@ export async function loadFictionalDemoData(targetDb: FinancasDB = db): Promise<
       await targetDb.settings.put({
         ...DEFAULT_SETTINGS,
         lastBackupAt: now,
+        onboardingCompleted: true,
       });
 
       await targetDb.accounts.bulkPut([
@@ -414,4 +415,5 @@ export async function clearAllData(targetDb: FinancasDB = db): Promise<void> {
     },
   );
   await ensureInitialData(targetDb);
+  await targetDb.settings.update('app', { onboardingCompleted: false });
 }

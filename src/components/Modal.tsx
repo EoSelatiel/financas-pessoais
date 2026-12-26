@@ -5,10 +5,11 @@ interface ModalProps {
   open: boolean;
   title: string;
   onClose: () => void;
+  variant?: 'default' | 'compare';
   children: ReactNode;
 }
 
-export function Modal({ open, title, onClose, children }: ModalProps) {
+export function Modal({ open, title, onClose, variant = 'default', children }: ModalProps) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -22,7 +23,7 @@ export function Modal({ open, title, onClose, children }: ModalProps) {
 
   return (
     <div
-      className="modal-backdrop"
+      className={variant === 'compare' ? 'modal-backdrop modal-backdrop-compare' : 'modal-backdrop'}
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -30,7 +31,7 @@ export function Modal({ open, title, onClose, children }: ModalProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-panel">
+      <div className={variant === 'compare' ? 'modal-panel modal-panel-compare' : 'modal-panel'}>
         <div className="modal-header">
           <h2>{title}</h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">

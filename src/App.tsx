@@ -1,19 +1,34 @@
 import { useLiveQuery } from 'dexie-react-hooks';
+import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { HelpProvider } from './components/HelpTooltip';
 import { Navigation, type NavTab } from './components/Navigation';
 import { Toast } from './components/Toast';
-import { db, DEFAULT_SETTINGS, ensureInitialData, INITIAL_EUR_CURRENCY } from './db/database';
+import { runAssetUnificationMigration } from './db/actions';
+import { db, checkNeedsWelcome, DEFAULT_SETTINGS, ensureInitialData, INITIAL_EUR_CURRENCY } from './db/database';
+import { isAssetInPortfolio, isAssetObserving } from './domain/assetUnification';
+import { DEFAULT_CHARTS_LAYOUT } from './domain/chartWidgets';
+import { computeCurrencySummary } from './domain/currencies';
 import { computeNextMonthOverview } from './domain/dashboard';
-import { createEmptyStrategy } from './domain/investments';
+import { getDebtRemainingCents } from './domain/debts';
+import { computeEmergencyFundSummary, createDefaultEmergencyFund } from './domain/emergencyFund';
+import { computePortfolioComparison, createEmptyStrategy } from './domain/investments';
 import { getTodayIso } from './domain/money';
+import { createDefaultStockAssistantConfig } from './domain/stocks';
+import { DEFAULT_THEME } from './domain/theme';
+import { ChartsPage } from './pages/ChartsPage';
 import { DebtsPage } from './pages/DebtsPage';
 import { HomePage } from './pages/HomePage';
 import { InvestmentsPage, type InvestmentsSubTab } from './pages/InvestmentsPage';
 import { MorePage } from './pages/MorePage';
 import { TransactionsPage, type TransactionsSubTab } from './pages/TransactionsPage';
+import { WelcomePage } from './pages/WelcomePage';
+import { usePwaUpdate } from './services/pwaUpdate';
+import { applyThemeToDocument } from './services/themeRuntime';
 
 export function App() {
   const [ready, setReady] = useState(false);
+  const [showWelcome, setShowWelcome] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [txSubTab, setTxSubTab] = useState<TransactionsSubTab>('history');
   const [openNewTxSignal, setOpenNewTxSignal] = useState(0);
@@ -22,14 +37,25 @@ export function App() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
+  const pwa = usePwaUpdate();
+
   useEffect(() => {
-    void ensureInitialData().then(() => setReady(true));
+    void checkNeedsWelcome().then(async (needsWelcome) => {
+      if (needsWelcome) {
+        setShowWelcome(true);
+      } else {
+        await ensureInitialData();
+        await runAssetUnificationMigration(db);
+        setShowWelcome(false);
+      }
+      setReady(true);
+    });
   }, []);
 
   const notify = useCallback((message: string) => {
     setToastMsg(message);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 3200);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 3400);
   }, []);
 
   const settings = useLiveQuery(() => db.settings.get('app'), []) ?? DEFAULT_SETTINGS;
@@ -46,8 +72,12 @@ export function App() {
   const currencies = useLiveQuery(() => db.currencies.toArray(), []) ?? [INITIAL_EUR_CURRENCY];
   const currencyPurchases = useLiveQuery(() => db.currencyPurchases.toArray(), []) ?? [];
   const travelGoals = useLiveQuery(() => db.travelGoals.toArray(), []) ?? [];
-  const snapshots =
-    useLiveQuery(() => db.backupSnapshots.orderBy('createdAt').reverse().toArray(), []) ?? [];
+
+  const activeTheme = settings.theme ?? DEFAULT_THEME;
+
+  useEffect(() => {
+    applyThemeToDocument(activeTheme);
+  }, [activeTheme]);
 
   const todayIso = getTodayIso();
 
@@ -65,6 +95,84 @@ export function App() {
     [accounts, cards, cardStatements, transactions, recurringRules, debts, todayIso],
   );
 
+  const helpEmergencyFund = settings.emergencyFund ?? createDefaultEmergencyFund();
+  const helpEmergencySummary = useMemo(
+    () =>
+      computeEmergencyFundSummary(
+        helpEmergencyFund,
+        currencies,
+        overview.totalSpendingCents,
+        overview.categorySpending,
+        todayIso,
+        { transactions, recurringRules },
+      ),
+    [
+      helpEmergencyFund,
+      currencies,
+      overview.totalSpendingCents,
+      overview.categorySpending,
+      todayIso,
+      transactions,
+      recurringRules,
+    ],
+  );
+  const helpPortfolioComparison = useMemo(() => {
+    const travelBrlCents = settings.includeTravelInStrategy
+      ? currencies.reduce(
+          (sum, c) => sum + computeCurrencySummary(c, currencyPurchases).currentValueBrlCents,
+          0,
+        )
+      : 0;
+    return computePortfolioComparison(strategy, assets, {
+      include: settings.includeTravelInStrategy,
+      bucketKey: settings.travelStrategyBucket,
+      valueCents: travelBrlCents,
+    });
+  }, [
+    strategy,
+    assets,
+    currencies,
+    currencyPurchases,
+    settings.includeTravelInStrategy,
+    settings.travelStrategyBucket,
+  ]);
+
+  const helpEurSummary = useMemo(() => {
+    const eur = currencies.find((c) => c.code === 'EUR');
+    return eur ? computeCurrencySummary(eur, currencyPurchases) : null;
+  }, [currencies, currencyPurchases]);
+
+  const helpLiveData = useMemo(() => {
+    const stockCfg = settings.stockAssistant ?? createDefaultStockAssistantConfig();
+    const debtsOpenCents = debts
+      .filter((d) => d.status !== 'paid' && d.status !== 'uncollectible')
+      .reduce((sum, d) => sum + getDebtRemainingCents(d), 0);
+    return {
+      emergencyFund: helpEmergencyFund,
+      emergencySummary: helpEmergencySummary,
+      overview,
+      portfolioComparison: helpPortfolioComparison,
+      stockDefaultMinYield: stockCfg.defaultMinYieldPercent,
+      stockWeights: stockCfg.weights,
+      hasBrapiToken: Boolean(settings.brapiToken?.trim()),
+      portfolioAssetsCount: assets.filter(isAssetInPortfolio).length,
+      watchingAssetsCount: assets.filter(isAssetObserving).length,
+      debtsOpenCents,
+      debtsCount: debts.length,
+      eurSummary: helpEurSummary,
+    };
+  }, [
+    helpEmergencyFund,
+    helpEmergencySummary,
+    overview,
+    helpPortfolioComparison,
+    settings.stockAssistant,
+    settings.brapiToken,
+    assets,
+    debts,
+    helpEurSummary,
+  ]);
+
   const hasUserData =
     transactions.length > 0 ||
     recurringRules.length > 0 ||
@@ -73,10 +181,19 @@ export function App() {
     assets.length > 0 ||
     currencyPurchases.length > 0;
 
+  function handleSelectTab(tab: NavTab) {
+    setActiveTab(tab);
+  }
+
   function handleHomeQuickAction(
-    action: 'new_tx' | 'cards' | 'boxes' | 'simulate_aporte' | 'backup',
+    action: 'new_tx' | 'cards' | 'boxes' | 'simulate_aporte' | 'backup' | 'charts' | 'fixed',
   ) {
-    if (action === 'new_tx') {
+    if (action === 'charts') {
+      setActiveTab('charts');
+    } else if (action === 'fixed') {
+      setActiveTab('transactions');
+      setTxSubTab('recurring');
+    } else if (action === 'new_tx') {
       setActiveTab('transactions');
       setTxSubTab('history');
       setOpenNewTxSignal((n) => n + 1);
@@ -92,6 +209,15 @@ export function App() {
     }
   }
 
+  async function handleManualCheckUpdate() {
+    const found = await pwa.checkForUpdates();
+    if (found || pwa.needRefresh) {
+      notify('Nova versão disponível! Toque em "Atualizar agora" no topo.');
+    } else {
+      notify('Você já está na versão mais recente disponível neste aparelho.');
+    }
+  }
+
   if (!ready) {
     return (
       <div className="app-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
@@ -100,15 +226,55 @@ export function App() {
     );
   }
 
+  if (showWelcome) {
+    return (
+      <>
+        <WelcomePage
+          onEnterApp={(msg) => {
+            setShowWelcome(false);
+            setActiveTab('home');
+            if (msg) notify(msg);
+          }}
+        />
+        <Toast message={toastMsg} />
+      </>
+    );
+  }
+
   return (
+    <HelpProvider settings={settings.helpTooltips} liveData={helpLiveData}>
     <div className="app-shell">
-      <Navigation activeTab={activeTab} onSelect={setActiveTab} />
+      <Navigation activeTab={activeTab} onSelect={handleSelectTab} />
 
       <main className="app-main">
+        {pwa.needRefresh && (
+          <div className="update-banner" role="status" aria-live="polite">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <RefreshCw size={16} className="text-positive" />
+              <span style={{ fontSize: 13 }}>
+                <strong>Atualização disponível!</strong> Uma nova versão do app está pronta.
+              </span>
+            </div>
+            <div className="row-wrap">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => void pwa.applyUpdate()}
+              >
+                Atualizar agora
+              </button>
+              <button type="button" className="btn btn-sm" onClick={pwa.dismissUpdate}>
+                Depois
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeTab === 'home' && (
           <HomePage
             overview={overview}
             settings={settings}
+            theme={activeTheme}
             hasUserData={hasUserData}
             onQuickAction={handleHomeQuickAction}
           />
@@ -123,8 +289,25 @@ export function App() {
             recurringRules={recurringRules}
             initialSubTab={txSubTab}
             openNewModalSignal={openNewTxSignal}
+            onConsumeNewModalSignal={() => setOpenNewTxSignal(0)}
             onNotify={notify}
             onGoToCardsSetup={() => setActiveTab('more')}
+          />
+        )}
+
+        {activeTab === 'charts' && (
+          <ChartsPage
+            accounts={accounts}
+            cards={cards}
+            cardStatements={cardStatements}
+            transactions={transactions}
+            recurringRules={recurringRules}
+            assets={assets}
+            strategy={strategy}
+            dividends={dividends}
+            layout={settings.chartsLayout ?? DEFAULT_CHARTS_LAYOUT}
+            theme={activeTheme}
+            onNotify={notify}
           />
         )}
 
@@ -137,6 +320,10 @@ export function App() {
             currencies={currencies}
             currencyPurchases={currencyPurchases}
             travelGoals={travelGoals}
+            monthlyExpenseBrlCents={overview.totalSpendingCents}
+            categorySpending={overview.categorySpending}
+            transactions={transactions}
+            recurringRules={recurringRules}
             initialSubTab={invSubTab}
             focusContributionSignal={focusContribSignal}
             onNotify={notify}
@@ -150,14 +337,18 @@ export function App() {
         {activeTab === 'more' && (
           <MorePage
             settings={settings}
+            activeTheme={activeTheme}
             accounts={accounts}
             cards={cards}
             transactions={transactions}
             debts={debts}
             strategy={strategy}
             assets={assets}
+            dividends={dividends}
             currencyPurchases={currencyPurchases}
-            snapshots={snapshots}
+            checkingUpdate={pwa.checking}
+            onCheckUpdate={handleManualCheckUpdate}
+            onAfterClearAll={() => setShowWelcome(true)}
             onNotify={notify}
           />
         )}
@@ -165,5 +356,6 @@ export function App() {
 
       <Toast message={toastMsg} />
     </div>
+    </HelpProvider>
   );
 }
